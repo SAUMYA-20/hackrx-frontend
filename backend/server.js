@@ -1,3 +1,4 @@
+/* eslint-disable no-undef */
 // api/hackrx/run.js - Vercel Serverless Function
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
