@@ -1,87 +1,59 @@
-import express, { json } from 'express';
-import cors from 'cors';
+// api/hackrx/run.js - Vercel Serverless Function
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import dotenv from 'dotenv';
-dotenv.config(); // Load .env
 
-const app = express();
-
-app.use(cors());
-app.use(json());
-
-const PORT = 8000;
-
-// 🔑 Load API key from .env
-// eslint-disable-next-line no-undef
-const VITE_GEMINI_API_KEY = process.env.VITE_GEMINI_API_KEY;
-
-if (!VITE_GEMINI_API_KEY) {
-  console.error("❌ Missing GEMINI_API_KEY in .env file");
-}
-
-const genAI = new GoogleGenerativeAI(VITE_GEMINI_API_KEY);
-
-// Auth token from challenge
-const BEARER_TOKEN = "08cce99d035767f7fc3f40fba0da69329f4ab8fd0ec49e9206ae88890287d836";
-
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (token !== BEARER_TOKEN) {
-    return res.status(401).json({ error: "Unauthorized: Invalid or missing token" });
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
   }
-  next();
-}
 
-// 🔮 Main endpoint: /hackrx/run
-app.post('/api/v1/hackrx/run', authenticateToken, async (req, res) => {
+  // 🔑 Auth check
+  const auth = req.headers['authorization'];
+  const token = auth?.split(' ')[1];
+  const BEARER_TOKEN = process.env.BEARER_TOKEN;
+
+  if (token !== BEARER_TOKEN) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
   const { documents, questions } = req.body;
 
   if (!documents || !Array.isArray(questions) || questions.length === 0) {
-    return res.status(400).json({ error: "Invalid input: 'documents' and 'questions' are required." });
+    return res.status(400).json({ error: 'Invalid input' });
   }
-
-  console.log("📄 Document:", documents);
-  console.log("❓ Questions:", questions);
 
   try {
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+
+    const context = `
+You are an AI assistant for insurance policy analysis.
+Answer clearly, based on standard Indian health insurance practices.
+If unsure, state assumptions.
+    `;
+
     const answers = [];
 
-    const contextPrompt = `
-You are an AI assistant specialized in interpreting insurance policies.
-Answer each question clearly, concisely, and accurately based on standard Indian health insurance practices.
-If a detail is not specified, make a reasonable inference but state assumptions.
-Be professional and structured.
-`;
-
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
-
     for (const question of questions) {
-      const prompt = `${contextPrompt}\n\nDocument: ${documents}\nQuestion: ${question}\nAnswer:`;
-
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      let text = response.text().trim();
-
-      if (!text) {
-        text = "Unable to generate answer. The model did not return a valid response.";
+      const prompt = `${context}\nDocument: ${documents}\nQuestion: ${question}\nAnswer:`;
+      try {
+        const result = await model.generateContent(prompt);
+        const response = await result.response;
+        const text = response.text()?.trim() || 'No answer generated.';
+        answers.push(text);
+      } catch (err) {
+        console.error('Gemini error:', err.message);
+        answers.push(`Could not generate answer for: "${question}"`);
       }
-
-      answers.push(text);
     }
 
-    res.json({ answers });
+    res.status(200).json({ answers });
   } catch (error) {
-    console.error("Gemini API Error:", error.message);
-    res.status(500).json({
-      error: "Failed to process request with AI model",
-      details: error.message.includes("API Key") ? "Invalid or missing Gemini API Key" : error.message
-    });
+    console.error('Server error:', error);
+    res.status(500).json({ error: 'Internal server error' });
   }
-});
+}
 
-app.listen(PORT, () => {
-  console.log(`✅ HackRx Backend running at http://localhost:${PORT}`);
-  console.log(`🟢 Gemini API Key loaded: Yes`);
-  console.log(`💡 Test with POST /api/v1/hackrx/run`);
-});
+// Optional: Increase timeout (Vercel Pro = 60s)
+export const config = {
+  maxDuration: 60,
+};
